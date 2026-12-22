@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BioSync MIDI · BrainWave Music Therapy</title>
+  <meta name="description" content="Turn heart-rate and EEG-style biometric data into music and downloadable MIDI files, right in the browser.">
+  <style>
+    :root { --bg1:#1b1f3a; --bg2:#3a2463; --card:rgba(255,255,255,0.08); --accent:#4ecdc4; --hot:#ff6b6b; --text:#f4f4f8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--text);
+           background: linear-gradient(135deg, var(--bg1) 0%, var(--bg2) 100%); min-height:100vh; }
+    header { text-align:center; padding:28px 16px 8px; }
+    header h1 { margin:0; font-size:2rem; }
+    header p { margin:6px 0 0; opacity:.75; }
+    main { display:grid; gap:16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); padding:16px; max-width:1200px; margin:0 auto; }
+    .card { background:var(--card); border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; }
+    .card h2 { margin:0 0 12px; font-size:1.1rem; letter-spacing:.02em; }
+    .wide { grid-column: 1 / -1; }
+    button { background: linear-gradient(45deg, var(--hot), var(--accent)); border:0; color:#fff; padding:10px 16px; border-radius:999px;
+             font-size:.95rem; cursor:pointer; margin:4px 4px 4px 0; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    button.secondary { background: rgba(255,255,255,0.15); }
+    label { display:flex; justify-content:space-between; font-size:.9rem; margin-top:10px; }
+    input[type=range] { width:100%; }
+    .status { font-family: ui-monospace, Menlo, monospace; font-size:.85rem; opacity:.85; margin-top:8px; }
+    .stats { display:grid; grid-template-columns: repeat(2, 1fr); gap:10px; }
+    .stat { background: rgba(0,0,0,0.2); border-radius:12px; padding:10px; text-align:center; }
+    .stat b { display:block; font-size:1.5rem; }
+    .stat span { font-size:.8rem; opacity:.75; }
+    .pads { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+    .pad { aspect-ratio:1; border-radius:14px; display:flex; align-items:center; justify-content:center; font-weight:600;
+           background: rgba(78,205,196,0.25); border:1px solid rgba(78,205,196,0.6); cursor:pointer; user-select:none; transition: transform .1s; }
+    .pad[data-sound=snare] { background: rgba(255,107,107,0.25); border-color: rgba(255,107,107,0.6); }
+    .pad[data-sound=hihat] { background: rgba(255,230,109,0.2); border-color: rgba(255,230,109,0.6); }
+    .pad[data-sound=biometric] { background: rgba(167,139,250,0.25); border-color: rgba(167,139,250,0.7); }
+    .progress { height:6px; background: rgba(255,255,255,0.12); border-radius:3px; overflow:hidden; margin-top:10px; }
+    #playProgress { height:100%; width:0; background: var(--accent); transition: width .05s linear; }
+    canvas { width:100%; height:160px; background: rgba(0,0,0,0.25); border-radius:12px; display:block; }
+    .kbd { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.12); padding:1px 6px; border-radius:4px; }
+    footer { text-align:center; padding:16px; font-size:.8rem; opacity:.6; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🧠 BioSync MIDI</h1>
+    <p>BrainWave Music Therapy — biometric data → music → MIDI</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>🎹 Audio Engine</h2>
+      <button id="initAudio">Initialize Audio Engine</button>
+      <div id="audioStatus" class="status">Audio Engine: Not initialized (click to start — browsers require a tap first)</div>
+      <label>BPM <span id="bpmValue">120</span></label>
+      <input id="bpmSlider" type="range" min="60" max="180" value="120">
+      <label>Volume <span id="volumeValue">50</span></label>
+      <input id="volumeSlider" type="range" min="0" max="100" value="50">
+    </section>
+
+    <section class="card">
+      <h2>🥁 Sequencer &amp; Drum Pads</h2>
+      <button id="startSequencer" disabled>▶ Play</button>
+      <button id="stopSequencer" class="secondary" disabled>■ Stop</button>
+      <button id="randomizePattern" class="secondary">🎲 New Pattern</button>
+      <label>Steps <span id="lengthValue">16</span></label>
+      <input id="lengthSlider" type="range" min="4" max="32" step="4" value="16">
+      <div class="progress"><div id="playProgress"></div></div>
+      <div class="pads" style="margin-top:14px">
+        <div class="pad" data-sound="kick">Kick<br><small>1</small></div>
+        <div class="pad" data-sound="snare">Snare<br><small>2</small></div>
+        <div class="pad" data-sound="hihat">Hi-hat<br><small>3</small></div>
+        <div class="pad" data-sound="biometric">Bio<br><small>4</small></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>🫀 Biometrics <small style="opacity:.6">(simulated signal)</small></h2>
+      <div class="stats">
+        <div class="stat"><b id="heartRate">--</b><span>Heart rate (BPM)</span></div>
+        <div class="stat"><b id="stressLevel">--</b><span>Stress</span></div>
+        <div class="stat"><b id="focusLevel">--</b><span>Focus</span></div>
+        <div class="stat"><b id="alphaWaves">--</b><span>Alpha waves</span></div>
+      </div>
+      <div style="margin-top:12px">
+        <button id="startBiometric">Stop Biometric Monitoring</button>
+        <button id="generateBiometric" class="secondary">🎵 Play Biometric Music</button>
+      </div>
+      <div style="margin-top:8px">
+        <button id="relaxationMode" class="secondary">Relax</button>
+        <button id="focusMode" class="secondary">Focus</button>
+        <button id="energyMode" class="secondary">Energy</button>
+        <button id="stressReliefMode" class="secondary">Stress relief</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>🎼 MIDI &amp; Recording</h2>
+      <button id="generateMidi">Generate MIDI</button>
+      <button id="playMidi" class="secondary">Preview</button>
+      <button id="downloadMidi" class="secondary">⬇ Download .mid</button>
+      <div id="midiStatus" class="status">No MIDI generated yet</div>
+      <div style="margin-top:12px">
+        <button id="recordAudio">Record Audio</button>
+        <button id="exportSession" class="secondary">Export session</button>
+        <label class="secondary" style="display:inline-block;margin:0">
+          <input id="loadSession" type="file" accept="application/json" hidden>
+          <span style="cursor:pointer;text-decoration:underline">Load session…</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>📈 Session Progress</h2>
+      <div class="stats">
+        <div class="stat"><b id="sessionTime">0</b><span>Minutes</span></div>
+        <div class="stat"><b id="midiGenerated">0</b><span>MIDI files</span></div>
+        <div class="stat"><b id="stressReduction">0%</b><span>Stress reduction</span></div>
+        <div class="stat"><b id="relaxationScore">0</b><span>Relaxation score</span></div>
+      </div>
+    </section>
+
+    <section class="card wide">
+      <h2>📊 Visualizer</h2>
+      <canvas id="visualizerCanvas" width="1100" height="160"></canvas>
+      <p class="status">Shortcuts: <span class="kbd">Space</span> play/stop · <span class="kbd">R</span> record · <span class="kbd">M</span> MIDI · <span class="kbd">B</span> biometric music · <span class="kbd">1–4</span> pads</p>
+    </section>
+  </main>
+
+  <footer>© 2024 Jonathan Wiese · SonicScape Media · MIT License</footer>
+
+  <script src="audioEngine.js"></script>
+  <script src="midiGenerator.js"></script>
+  <script src="biometricProcessor.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // Wire the extra controls (methods already exist in the modules above).
+    window.addEventListener('load', () => {
+      document.getElementById('randomizePattern').addEventListener('click', () => window.audioEngine.randomizeSequence());
+      document.getElementById('exportSession').addEventListener('click', () => window.musicTherapyApp.exportSession());
+      document.getElementById('loadSession').addEventListener('change', (e) => {
+        if (e.target.files[0]) window.musicTherapyApp.loadSession(e.target.files[0]);
+      });
+    });
+  </script>
+</body>
+</html>
