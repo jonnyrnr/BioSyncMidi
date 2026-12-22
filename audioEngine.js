@@ -81,6 +81,11 @@ class AudioEngine {
     setBPM(bpm) {
         this.bpm = Math.max(60, Math.min(180, bpm));
         document.getElementById('bpmValue').textContent = this.bpm;
+        // Apply the new tempo immediately if the sequencer is running
+        if (this.isPlaying) {
+            this.stopSequencer();
+            this.startSequencer();
+        }
     }
 
     setVolume(volume) {
@@ -264,8 +269,11 @@ class AudioEngine {
             };
             
             this.mediaRecorder.onstop = () => {
-                const blob = new Blob(this.recordedChunks, { type: 'audio/wav' });
-                this.downloadAudio(blob, 'biometric_therapy_session.wav');
+                // MediaRecorder produces WebM/Ogg (not WAV); keep the real container type
+                const mimeType = this.mediaRecorder.mimeType || 'audio/webm';
+                const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
+                const blob = new Blob(this.recordedChunks, { type: mimeType });
+                this.downloadAudio(blob, `biometric_therapy_session.${ext}`);
             };
             
             this.mediaRecorder.start();

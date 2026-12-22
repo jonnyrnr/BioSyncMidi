@@ -41,7 +41,14 @@ class MIDIGenerator {
         let trackData = [];
         let currentTime = 0;
 
-        events.forEach(event => {
+        // Melody, rhythm and harmony are generated separately, so merge them
+        // into chronological order (stable sort) with integer tick times.
+        // Unsorted events would produce negative delta times and a corrupt file.
+        const ordered = events
+            .map((event, index) => ({ ...event, time: Math.max(0, Math.round(event.time)), index }))
+            .sort((a, b) => a.time - b.time || a.index - b.index);
+
+        ordered.forEach(event => {
             // Delta time
             const deltaTime = event.time - currentTime;
             trackData.push(...this.toVLQ(deltaTime));
@@ -145,7 +152,7 @@ class MIDIGenerator {
 
     generateMelodyFromEEG(events, eeg, scale, key, duration, ticksPerSecond) {
         const alpha = eeg?.alpha || 10;
-        const beta = eeg?.beta || 20;
+        let beta = eeg?.beta || 20; // drifts per note below, so must be mutable
         
         // Note duration based on alpha waves (slower = longer notes)
         const noteDuration = Math.max(0.25, 2 / alpha) * ticksPerSecond;

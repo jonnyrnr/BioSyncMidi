@@ -1,0 +1,14 @@
+{
+  "name": "biosync-midi",
+  "version": "1.0.0",
+  "description": "Browser app that turns (simulated) heart-rate and EEG biometrics into music and downloadable MIDI files.",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "npx --yes serve -l 8080 .",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0"
+  }
+}

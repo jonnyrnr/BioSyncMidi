@@ -98,6 +98,8 @@ class MusicTherapyApp {
                 window.audioEngine.sequence = new Array(length).fill(null).map(() => ({
                     kick: false, snare: false, hihat: false, biometric: false, note: null
                 }));
+                // Fill the resized pattern so playback isn't silent
+                window.audioEngine.randomizeSequence();
             }
         });
 

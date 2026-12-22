@@ -31,3 +31,21 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Node
+node_modules/
+.DS_Store
+.env
+.env.*
+
+# Added by finish-up
+node_modules
+dist
+dist-ssr
+build
+!.env.example
+*.local
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea
