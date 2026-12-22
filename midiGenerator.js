@@ -113,6 +113,7 @@ class MIDIGenerator {
         midiData.set(track, header.length);
         
         this.currentMIDI = midiData;
+        this.lastNotes = this.notesFromEvents(events, ticksPerSecond);
         
         // Update UI
         const midiCount = parseInt(document.getElementById('midiGenerated').textContent) + 1;
@@ -265,67 +266,66 @@ class MIDIGenerator {
     }
 
     downloadMIDI(filename = 'biometric_therapy.mid') {
-        if (!this.currentMIDI) {
-            alert('No MIDI data to download. Generate MIDI first.');
-            return;
-        }
-        
+        if (!this.currentMIDI) this.autoGenerate();
         const blob = new Blob([this.currentMIDI], { type: 'audio/midi' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
-        
-        document.getElementById('midiStatus').textContent = `Downloaded: ${filename}`;
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        document.getElementById('midiStatus').textContent = `Downloaded: ${filename} (${this.currentMIDI.length} bytes)`;
     }
 
-    playMIDI() {
-        if (!this.currentMIDI) {
-            alert('No MIDI data to play. Generate MIDI first.');
-            return;
+    // No MIDI yet? Make one from the current biometric reading instead of showing an error.
+    autoGenerate() {
+        if (window.biometricProcessor) window.biometricProcessor.generateMIDIFromBiometrics();
+    }
+
+    /** Pair note-on/off events into playable notes {t (s), note, dur (s), drum, vel}. */
+    notesFromEvents(events, ticksPerSecond) {
+        const open = {}, notes = [];
+        const ordered = events.map((e, i) => ({ ...e, i })).sort((a, b) => a.time - b.time || a.i - b.i);
+        for (const e of ordered) {
+            const [st, note, vel] = e.data;
+            if (st === 0xFF) continue;
+            const type = st & 0xF0, ch = st & 0x0F, key = ch + ':' + note;
+            if (type === 0x90 && vel > 0) open[key] = { t: e.time / ticksPerSecond, note, vel, drum: ch === 9 };
+            else if (type === 0x80 || (type === 0x90 && vel === 0)) {
+                const on = open[key];
+                if (on) { notes.push({ ...on, dur: Math.max(0.05, e.time / ticksPerSecond - on.t) }); delete open[key]; }
+            }
         }
-        
-        // Convert MIDI to audio using Web Audio API
-        this.midiToAudio(this.currentMIDI);
+        return notes.sort((a, b) => a.t - b.t);
     }
 
-    midiToAudio(midiData) {
-        // Simple MIDI playback using the audio engine
-        if (!window.audioEngine || !window.audioEngine.isInitialized) {
-            alert('Audio engine not initialized. Please initialize audio first.');
-            return;
-        }
-        
-        // Parse basic MIDI events and play them
-        // This is a simplified implementation
-        const notes = this.parseMIDINotes(midiData);
-        this.playMIDINotes(notes);
-    }
-
-    parseMIDINotes(midiData) {
-        // Simplified MIDI parser - extracts note events
-        const notes = [];
-        // This would need a full MIDI parser for production use
-        // For demo, we'll generate some notes based on the data
-        for (let i = 0; i < 16; i++) {
-            notes.push({
-                time: i * 0.5,
-                note: 60 + (i % 12),
-                duration: 0.4
+    /** Play the generated MIDI through the audio engine (the real notes in the file). */
+    playMIDI(seconds = 12) {
+        if (!this.currentMIDI) this.autoGenerate();
+        this.stopPreview();
+        const eng = window.audioEngine;
+        if (!eng || !eng.ensure()) return;
+        const t0 = eng.now + 0.1;
+        const notes = (this.lastNotes || []).filter(n => n.t < seconds);
+        const DRUM = { 36: 'kick', 38: 'snare', 42: 'hihat' };
+        this._previewTimers = [];
+        // schedule in 2-second windows so Stop works quickly
+        const schedule = (from) => {
+            notes.filter(n => n.t >= from && n.t < from + 2).forEach(n => {
+                if (n.drum) eng.playDrumSound(DRUM[n.note] || 'hihat', null, t0 + n.t);
+                else eng.playNote(n.note, Math.min(n.dur, 3), n.vel < 60 ? 'sine' : 'triangle', t0 + n.t, n.vel < 60 ? 0.08 : 0.2);
             });
-        }
-        return notes;
+            if (from + 2 < seconds) this._previewTimers.push(setTimeout(() => schedule(from + 2), 1500));
+            else this._previewTimers.push(setTimeout(() => { const el = document.getElementById('midiStatus'); if (el) el.textContent = 'Preview finished'; }, 2500));
+        };
+        schedule(0);
+        const el = document.getElementById('midiStatus');
+        if (el) el.textContent = `Previewing first ${seconds}s (${notes.length} notes from the file)…`;
+        this.previewNotes = notes.length;
     }
+    stopPreview() { (this._previewTimers || []).forEach(clearTimeout); this._previewTimers = []; }
 
-    playMIDINotes(notes) {
-        notes.forEach(note => {
-            setTimeout(() => {
-                window.audioEngine.playTone(this.midiNoteToFreq(note.note), note.duration);
-            }, note.time * 1000);
-        });
-    }
+    // kept for compatibility
+    midiToAudio() { this.playMIDI(); }
 
     midiNoteToFreq(midiNote) {
         return 440 * Math.pow(2, (midiNote - 69) / 12);

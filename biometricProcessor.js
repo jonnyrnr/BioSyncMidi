@@ -25,6 +25,118 @@ class BiometricProcessor {
         this.sessionStartTime = null;
         this.stressReductionProgress = 0;
         this.relaxationScore = 0;
+        this.source = 'sim';            // sim | manual | mic | camera
+        this.manual = { hr: 72, stress: 30, focus: 50 };
+        this.sensor = { stream: null, level: 0, ppg: [], bpm: null, quality: '' };
+    }
+
+    // ---------- input sources ----------
+    /** Switch the signal source. Returns a promise (mic/camera ask permission). */
+    async setSource(src) {
+        this.stopSensor();
+        this.source = src;
+        if (src === 'mic') await this.startMic();
+        if (src === 'camera') await this.startCamera();
+        this.tick();
+        return this.source;
+    }
+    setManual(v) { Object.assign(this.manual, v); if (this.source === 'manual') this.tick(); }
+
+    /** Map heart rate + stress(0-100) + focus(0-100) onto the EEG-style bands the music uses. */
+    applyLevels(hr, stress, focus) {
+        const d = this.currentData;
+        d.heartRate = Math.max(40, Math.min(180, hr));
+        d.betaWaves = 12 + (Math.max(0, Math.min(100, focus)) / 100) * 18;          // 12-30 Hz
+        d.alphaWaves = 12 - (Math.max(0, Math.min(100, stress)) / 100) * 6;         // 6-12 Hz
+        d.thetaWaves = 8 - (focus / 100) * 4;
+        d.deltaWaves = 2;
+        this.calculateStressLevel(); this.calculateFocusLevel(); this.calculateEmotionalState(); this.updateTherapyProgress();
+    }
+
+    async startMic() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Microphone not available in this browser.');
+        const eng = window.audioEngine; eng.ensure();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+        const src = eng.audioContext.createMediaStreamSource(stream);
+        const an = eng.audioContext.createAnalyser(); an.fftSize = 1024;
+        src.connect(an); // not connected to the speakers: no feedback
+        const buf = new Float32Array(an.fftSize);
+        this.sensor = { ...this.sensor, stream, read: () => { an.getFloatTimeDomainData(buf); let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i]; return Math.sqrt(s / buf.length); } };
+        this.sensor.timer = setInterval(() => {
+            const rms = this.sensor.read();
+            const lvl = Math.min(1, rms * 12);                    // breath / voice level 0-1
+            this.sensor.level = this.sensor.level * 0.85 + lvl * 0.15;
+        }, 50);
+    }
+
+    async startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera not available in this browser.');
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: 160, height: 120 } });
+        const track = stream.getVideoTracks()[0];
+        try { await track.applyConstraints({ advanced: [{ torch: true }] }); } catch (e) { /* torch not supported: fine */ }
+        const video = document.getElementById('ppgVideo') || document.createElement('video');
+        video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play().catch(() => {});
+        const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d', { willReadFrequently: true });
+        this.sensor = { ...this.sensor, stream, ppg: [], bpm: null, quality: 'Place a fingertip over the rear camera (and flash)' };
+        this.sensor.timer = setInterval(() => {
+            if (video.readyState < 2) return;
+            g.drawImage(video, 0, 0, 40, 30);
+            const px = g.getImageData(0, 0, 40, 30).data; let r = 0, gr = 0;
+            for (let i = 0; i < px.length; i += 4) { r += px[i]; gr += px[i + 1]; }
+            const n = px.length / 4; r /= n; gr /= n;
+            const now = performance.now();
+            this.sensor.ppg.push({ t: now, v: r });
+            while (this.sensor.ppg.length && now - this.sensor.ppg[0].t > 10000) this.sensor.ppg.shift();
+            const covered = r > 90 && r > gr * 1.6;                  // red-dominant = finger over lens
+            this.sensor.bpm = BiometricProcessor.estimateBPM(this.sensor.ppg);
+            this.sensor.quality = !covered ? 'No finger detected: cover the rear camera fully' : this.sensor.bpm ? 'Pulse detected' : 'Hold still… reading pulse';
+        }, 33);
+    }
+
+    /** Count peaks in a detrended signal over the window (fingertip photoplethysmography). */
+    static estimateBPM(samples) {
+        if (samples.length < 60) return null;
+        const span = (samples[samples.length - 1].t - samples[0].t) / 1000;
+        if (span < 5) return null;
+        const w = 15, det = samples.map((s, i) => {
+            let a = 0, k = 0; for (let j = Math.max(0, i - w); j <= Math.min(samples.length - 1, i + w); j++) { a += samples[j].v; k++; }
+            return { t: samples[i].t, v: s.v - a / k };
+        });
+        const sd = Math.sqrt(det.reduce((s, x) => s + x.v * x.v, 0) / det.length);
+        if (sd < 0.05) return null;
+        let peaks = [], last = -1e9;
+        for (let i = 2; i < det.length - 2; i++) {
+            const v = det[i].v;
+            if (v > sd * 0.5 && v >= det[i - 1].v && v >= det[i + 1].v && v > det[i - 2].v && v > det[i + 2].v && det[i].t - last > 333) { peaks.push(det[i].t); last = det[i].t; }
+        }
+        if (peaks.length < 4) return null;
+        const iv = []; for (let i = 1; i < peaks.length; i++) iv.push(peaks[i] - peaks[i - 1]);
+        iv.sort((a, b) => a - b);
+        const bpm = 60000 / iv[Math.floor(iv.length / 2)];
+        return bpm >= 40 && bpm <= 180 ? Math.round(bpm) : null;
+    }
+
+    stopSensor() {
+        if (this.sensor.timer) clearInterval(this.sensor.timer);
+        if (this.sensor.stream) this.sensor.stream.getTracks().forEach(t => t.stop());
+        this.sensor = { stream: null, level: 0, ppg: [], bpm: null, quality: '' };
+    }
+
+    /** One update from whichever source is active. */
+    tick() {
+        if (this.source === 'sim') this.updateBiometricData();
+        else if (this.source === 'manual') this.applyLevels(this.manual.hr, this.manual.stress, this.manual.focus);
+        else if (this.source === 'mic') { const l = this.sensor.level; this.applyLevels(60 + l * 70, l * 100, 30 + l * 60); }
+        else if (this.source === 'camera') {
+            const hr = this.sensor.bpm || this.currentData.heartRate;
+            this.applyLevels(hr, Math.max(0, Math.min(100, (hr - 60) * 2)), this.manual.focus);
+        }
+        this.updateUI();
+        this.recordDataPoint();
+        const q = document.getElementById('sensorStatus');
+        if (q) q.textContent = this.source === 'mic' ? `Mic level ${(this.sensor.level * 100).toFixed(0)}% → breathe or hum to drive the music`
+            : this.source === 'camera' ? `${this.sensor.quality}${this.sensor.bpm ? ' · ' + this.sensor.bpm + ' BPM' : ''}`
+            : this.source === 'manual' ? 'Manual: drag the sliders' : 'Simulated signal (random walk)';
     }
 
     startMonitoring() {
@@ -34,11 +146,13 @@ class BiometricProcessor {
         this.sessionStartTime = Date.now();
         
         // Simulate real-time biometric data updates
+        let n = 0;
         this.monitoringInterval = setInterval(() => {
-            this.updateBiometricData();
-            this.updateUI();
-            this.recordDataPoint();
-        }, 2000); // Update every 2 seconds
+            n++;
+            // simulated data drifts every 2 s; live sources update 4x a second
+            if (this.source !== 'sim' || n % 8 === 0) this.tick();
+        }, 250);
+        this.tick();
         
         console.log('Biometric monitoring started');
     }
@@ -192,10 +306,7 @@ class BiometricProcessor {
     }
 
     generateBiometricMusic() {
-        if (!window.audioEngine || !window.audioEngine.isInitialized) {
-            alert('Please initialize the audio engine first');
-            return;
-        }
+        if (!window.audioEngine || !window.audioEngine.ensure()) return;
         
         const biometricData = {
             eeg: {

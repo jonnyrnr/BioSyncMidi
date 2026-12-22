@@ -13,7 +13,7 @@
 
 ### BrainWave Music Therapy: heart rate, stress and EEG bands drive a Web Audio synth, then render to a real Standard MIDI File.
 
-**[▶ Open the live app](https://jonnyrnr.github.io/BioSyncMidi/)** · click **Initialize Audio Engine** first (browsers need a tap before sound)
+**[▶ Open the live app](https://jonnyrnr.github.io/BioSyncMidi/)** · sound starts on your first tap (any button or pad)
 
 </div>
 
@@ -21,23 +21,31 @@
 
 A zero-install browser app. A biometric engine produces heart-rate, stress, focus and EEG-band (alpha/beta/theta/delta) readings; those choose the key, scale, chords and rhythm of a generative piece you can hear live and export as a `.mid` for any DAW.
 
-> The biometric signal is **simulated** today (`biometricProcessor.js`). The processing → music → MIDI pipeline is real and ready for a sensor feed (BLE heart-rate strap, Muse EEG, or an ESP32 over WebSerial).
+No sensor needed. Pick a signal source:
+
+| Source | What drives the music |
+|---|---|
+| **Simulated** | a slow random walk of heart rate and EEG bands |
+| **Manual sliders** | heart rate (40–180), stress and focus, so you can steer it by hand |
+| **Microphone (breath)** | your breath or voice level raises heart rate and stress |
+| **Camera pulse** | fingertip over the phone's rear camera (flash turns on where supported): red-channel photoplethysmography counts real heartbeats |
 
 ## ✨ Features
 
-- **Audio engine** (Web Audio): synthesized kick / snare / hi-hat / "bio" pads, 4–32 step sequencer, live BPM and volume
-- **Biometric monitor**: heart rate, stress, focus, alpha waves; therapy modes Relax · Focus · Energy · Stress relief
-- **Biometrics → music**: emotion picks key and chords, brainwave balance picks the scale, pulse drives the rhythm
-- **MIDI export**: hand-written encoder for valid format-1 `.mid` (tempo, melody, drums on ch 10, harmony), verified with `mido`
-- **Recording**: capture the audio output (WebM/Ogg) with MediaRecorder
-- Real-time frequency visualizer, session stats, JSON session export/import, keyboard shortcuts
-- Headless jsdom smoke test in CI
+- **Sound on first tap**: the AudioContext is created and resumed on the first tap or key press anywhere (browser autoplay rules), with an iOS unlock; every play call resumes it too.
+- **Step sequencer**: tap cells on a 4-row grid (kick, snare, hat, bio), 8/16/32 steps, lookahead scheduling for steady timing, playhead highlight, new pattern and clear.
+- **Pads**: synthesized kick (pitch sweep), snare and hi-hat (filtered noise) and a pitched bio voice; pointer-down triggering for low latency, keys 1–4.
+- **Bio music (live)**: one note per heartbeat, the scale follows your state (calm = major pentatonic, stressed = minor, focused = dorian), filter brightness follows alpha, a pad chord every 4 beats. Optional: lock the sequencer tempo to heart rate.
+- **MIDI out (optional)**: connect a Web MIDI device (Chrome/Edge/Android) and pads, steps and bio music send notes (drums on channel 10). Without Web MIDI, everything still plays in the browser.
+- **MIDI file**: generate a 30-second format-1 `.mid` from the current signal, **preview the actual notes in the file**, and download it.
+- **Recording** to WebM/Ogg, JSON session export/import, frequency visualizer.
+- Headless jsdom smoke test in CI; Playwright click test with a real autoplay policy (see below).
 
 ## 🧠 How it works
 
 ```mermaid
 flowchart LR
-  S[Sensor feed<br/>simulated today] --> BP[biometricProcessor.js<br/>HR · stress · focus · EEG bands]
+  S[Signal source<br/>sim · sliders · mic · camera pulse] --> BP[biometricProcessor.js<br/>HR · stress · focus · EEG bands]
   BP --> MG[midiGenerator.js<br/>key · scale · chords · rhythm]
   BP --> AE[audioEngine.js<br/>Web Audio synth + sequencer]
   MG --> SMF[(.mid file<br/>format 1)]
@@ -48,8 +56,8 @@ flowchart LR
 
 ```text
 index.html              UI, all controls wired to the modules below
-audioEngine.js          Web Audio synth, drums, sequencer, recorder, analyser
-biometricProcessor.js   biometric simulation, stress/focus/emotion scoring
+audioEngine.js          Web Audio synth, drums, sequencer, bio music, Web MIDI out, recorder
+biometricProcessor.js   signal sources (sim, manual, mic, camera PPG), stress/focus/emotion scoring
 midiGenerator.js        biometrics → melody/rhythm/harmony → .mid bytes
 app.js                  controller: events, visualizer, shortcuts, sessions
 docs/USER_MANUAL.md     long-form manual
